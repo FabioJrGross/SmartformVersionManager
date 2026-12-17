@@ -1,4 +1,4 @@
-[![pt-br](https://img.shields.io/badge/lang-pt--br-green.svg)](README.pt-BR.md)
+[![pt-br](https://img.shields.io/badge/lang-pt--br-green.svg)](Readme-PT.md)
 # SAP Smartforms Version Manager
 
 A custom (Z) ABAP solution for historical version control of **SAP Smart Forms (`SSFO`)** directly within the development environment. It enables automatic (upon transport release) and manual (on-demand) storage of complete form definitions in XML format, as well as safe restoration (rollback) of any previous version.
