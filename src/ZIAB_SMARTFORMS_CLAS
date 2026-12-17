@@ -1,0 +1,175 @@
+*--------------------------------------------------------------------*
+* INCLUDE ZIAB_SMARTFORMS_CLAS
+*--------------------------------------------------------------------*
+* CLASSE ZCL_EVENTS
+*--------------------------------------------------------------------*
+CLASS zcl_events IMPLEMENTATION.
+
+  METHOD handle_toolbar.
+
+    DATA: wa_button TYPE stb_button.
+
+    CLEAR wa_button.
+    wa_button-butn_type = 3.
+    APPEND wa_button TO e_object->mt_toolbar.
+
+    CLEAR wa_button.
+    wa_button-function  = 'Z_SAVE'.
+    wa_button-icon      = '@Y5@'.   "ICON_CLOUD_UPLOAD
+    wa_button-quickinfo = TEXT-q02. "Salvar versão atual na base de versões
+    wa_button-text      = TEXT-t02. "Salvar versão
+    wa_button-butn_type = 0.
+    APPEND wa_button TO e_object->mt_toolbar.
+
+    CLEAR wa_button.
+    wa_button-function  = 'Z_RESTORE'.
+    wa_button-icon      = '@Y4@'.   "ICON_CLOUD_DOWNLOAD
+    wa_button-quickinfo = TEXT-q03. "Restaurar versão selecionada
+    wa_button-text      = TEXT-t03. "Restaurar versão
+    wa_button-butn_type = 0.
+    APPEND wa_button TO e_object->mt_toolbar.
+
+    CLEAR wa_button.
+    wa_button-function  = 'Z_TOGGLE_COPIES'.
+    wa_button-butn_type = 0.
+    wa_button-icon      = c_copy.
+
+    IF me->v_hide_copies = abap_false.
+      "Exibindo -> ocultar
+      wa_button-quickinfo = TEXT-q04. "Compara duas versões selecionadas
+      wa_button-text      = TEXT-t04. "Comparar versões
+    ELSE.
+      "Ocultando -> exibir
+      wa_button-quickinfo = TEXT-q05. "Compara duas versões selecionadas
+      wa_button-text      = TEXT-t05. "Exibir transporte de cópias
+    ENDIF.
+
+    APPEND wa_button TO e_object->mt_toolbar.
+
+  ENDMETHOD.
+
+  METHOD handle_user_command.
+
+    DATA: t_selected_rows     TYPE lvc_t_row,
+          wa_selected_row     TYPE lvc_s_row,
+          wa_selected_request TYPE trwbo_request_header,
+          wa_version          TYPE ztbab_smart_vers,
+          v_xml_string        TYPE xstring,
+          v_formname          TYPE string,
+          v_answer            TYPE char1,
+          v_different         TYPE abap_bool VALUE abap_false.
+
+    CASE e_ucomm.
+      WHEN 'Z_SAVE'.
+        IF me->v_obj IS INITIAL.
+          MESSAGE TEXT-t07 TYPE 'S' DISPLAY LIKE 'E'.
+          EXIT.
+        ENDIF.
+
+        CALL FUNCTION 'POPUP_TO_CONFIRM'
+          EXPORTING
+            titlebar              = 'Confirmação'
+            text_question         = TEXT-t06
+            text_button_1         = 'Continuar'
+            icon_button_1         = 'ICON_OKAY'
+            text_button_2         = 'Cancelar'
+            icon_button_2         = 'ICON_CANCEL'
+            default_button        = '2'
+            display_cancel_button = ' '
+          IMPORTING
+            answer                = v_answer.
+
+        IF v_answer = '1'.
+          v_formname = me->v_obj.
+          CALL FUNCTION 'FB_CONVERT_FORM_TO_XML'
+            EXPORTING
+              i_formname = v_formname
+            IMPORTING
+              e_xml      = wa_version-version_content
+            EXCEPTIONS
+              OTHERS     = 1.
+
+          IF sy-subrc <> 0 OR wa_version-version_content IS INITIAL.
+            MESSAGE 'Erro ao extrair XML do Smartform atual (verifique se está ativo).' TYPE 'S' DISPLAY LIKE 'E'.
+            EXIT.
+          ENDIF.
+
+          " 1. Busca o maior sequencial da tabela
+          SELECT MAX( version_no )
+            FROM ztbab_smart_vers
+            INTO @wa_version-version_no
+            WHERE obj_name = @me->v_obj.
+
+          " 2. Busca o último XML válido para comparação (ignora linhas de erro)
+          SELECT version_content
+            FROM ztbab_smart_vers
+            WHERE obj_name  EQ @me->v_obj
+              AND type      NE @c_erro
+            ORDER BY version_no DESCENDING
+            INTO TABLE @DATA(t_last) UP TO 1 ROWS.
+
+          IF sy-subrc IS INITIAL.
+            CALL FUNCTION 'ZFAB_SMARTFORM_COMPARE_XML'
+              EXPORTING
+                i_xml_1        = wa_version-version_content
+                i_xml_2        = t_last[ 1 ]-version_content
+              IMPORTING
+                e_is_different = v_different.
+
+            " Corrigido: bloqueia apenas se NÃO houver diferença
+            IF v_different = abap_false.
+              MESSAGE s055(zlab01) DISPLAY LIKE 'I'.
+              EXIT.
+            ENDIF.
+          ENDIF.
+
+          wa_version-version_no = wa_version-version_no + 1.
+          wa_version-mandt      = sy-mandt.
+          wa_version-request    = ''.
+          wa_version-type       = c_manual.
+          wa_version-obj_name   = me->v_obj.
+          wa_version-req_desc   = 'VERSÃO MANUAL'.
+          wa_version-created_by = sy-uname.
+          wa_version-created_dt = sy-datlo.
+          wa_version-created_hr = sy-uzeit.
+
+          INSERT ztbab_smart_vers FROM wa_version.
+          IF sy-subrc IS INITIAL.
+            COMMIT WORK AND WAIT.
+            PERFORM zf_load_data USING me->v_obj.
+            o_alv_grid->refresh_table_display( ).
+            MESSAGE s056(zlab01).
+          ELSE.
+            ROLLBACK WORK.
+          ENDIF.
+        ENDIF.
+
+      WHEN 'Z_RESTORE'.
+        o_alv_grid->get_selected_rows( IMPORTING et_index_rows = t_selected_rows ).
+
+        IF lines( t_selected_rows ) <> 1.
+          MESSAGE s057(zlab01) DISPLAY LIKE 'E'.
+        ELSE.
+          READ TABLE t_data INTO wa_version INDEX t_selected_rows[ 1 ]-index.
+          IF sy-subrc = 0.
+            PERFORM zf_restore_version USING wa_version.
+          ENDIF.
+        ENDIF.
+
+      WHEN 'Z_TOGGLE_COPIES'.
+        me->v_hide_copies = xsdbool( me->v_hide_copies = abap_false ).
+
+        t_data = t_data_main.
+        IF me->v_hide_copies = abap_true.
+          DELETE t_data WHERE type = c_copy.
+        ENDIF.
+
+        o_alv_grid->refresh_table_display( is_stable = VALUE #( row = abap_true col = abap_true ) ).
+        o_alv_grid->set_toolbar_interactive( ).
+        cl_gui_cfw=>flush( ).
+
+    ENDCASE.
+
+  ENDMETHOD.
+
+ENDCLASS.

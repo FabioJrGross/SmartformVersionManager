@@ -1,0 +1,90 @@
+REPORT zpab_smartforms.
+
+INCLUDE ziab_smartforms_top.
+INCLUDE ziab_smartforms_clas.
+INCLUDE ziab_smartforms_form.
+
+SELECTION-SCREEN: BEGIN OF BLOCK b1 WITH FRAME TITLE TEXT-t01.
+PARAMETERS p_obj TYPE tdsfname.
+SELECTION-SCREEN: END OF BLOCK b1.
+
+SELECTION-SCREEN PUSHBUTTON /1(30) g_button USER-COMMAND btn1.
+
+INITIALIZATION.
+  g_button = 'Ir para SMARTFORMS'.
+  GET PARAMETER ID 'SSF' FIELD p_obj. " Parameter ID standard é SSF
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR p_obj.
+  PERFORM zf_search_help CHANGING p_obj.
+
+AT SELECTION-SCREEN.
+  IF sscrfields-ucomm = 'BTN1'.
+    SET PARAMETER ID 'SSF' FIELD p_obj.
+    CALL TRANSACTION 'SMARTFORMS'.
+  ENDIF.
+
+AT SELECTION-SCREEN OUTPUT.
+  IF sy-batch IS NOT INITIAL AND p_obj = c_carga.
+    PERFORM zf_load_initial_version.
+  ENDIF.
+
+  IF p_obj IS NOT INITIAL AND p_obj <> v_obj_old.
+    PERFORM zf_load_data USING p_obj.
+    v_obj_old = p_obj.
+
+    IF o_events IS BOUND.
+      o_events->v_obj = p_obj.
+    ENDIF.
+
+    IF o_alv_grid IS BOUND.
+      o_alv_grid->refresh_table_display( ).
+    ENDIF.
+  ENDIF.
+
+  IF o_docking IS INITIAL.
+    o_docking = NEW cl_gui_docking_container(
+      repid     = sy-repid
+      dynnr     = sy-dynnr
+      side      = cl_gui_docking_container=>dock_at_bottom
+      extension = 385 ).
+
+    IF sy-subrc IS INITIAL.
+      o_alv_grid = NEW cl_gui_alv_grid( i_parent = o_docking ).
+
+      o_events = NEW zcl_events( ).
+      o_events->v_obj = p_obj.
+
+      SET HANDLER o_events->handle_toolbar      FOR o_alv_grid.
+      SET HANDLER o_events->handle_user_command FOR o_alv_grid.
+
+      wa_layout-sel_mode   = 'D'.
+      wa_layout-cwidth_opt = abap_true.
+
+      DATA t_fieldcat TYPE lvc_t_fcat.
+      CALL FUNCTION 'LVC_FIELDCATALOG_MERGE'
+        EXPORTING
+          i_structure_name = 'ZTBAB_SMART_VERS'
+        CHANGING
+          ct_fieldcat      = t_fieldcat
+        EXCEPTIONS
+          OTHERS           = 1.
+
+      " Oculta campos técnicos/binários do ALV
+      LOOP AT t_fieldcat ASSIGNING FIELD-SYMBOL(<fs_fcat>).
+        CASE <fs_fcat>-fieldname.
+          WHEN 'MANDT' OR 'VERSION_CONTENT'.
+            <fs_fcat>-no_out = abap_true.
+          WHEN 'TYPE'.
+            <fs_fcat>-icon = abap_true.
+            <fs_fcat>-just = 'C'.
+        ENDCASE.
+      ENDLOOP.
+
+      o_alv_grid->set_table_for_first_display(
+        EXPORTING is_layout       = wa_layout
+        CHANGING  it_outtab       = t_data
+                  it_fieldcatalog = t_fieldcat ).
+    ENDIF.
+  ELSE.
+    o_alv_grid->refresh_table_display( ).
+  ENDIF.

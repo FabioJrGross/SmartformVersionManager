@@ -1,0 +1,253 @@
+*----------------------------------------------------------------------*
+* FORM zf_load_data
+*----------------------------------------------------------------------*
+FORM zf_load_data USING p_objname TYPE tdsfname.
+  CLEAR: t_data, t_data_main.
+
+  SELECT *
+    FROM ztbab_smart_vers
+    WHERE obj_name = @p_objname
+    ORDER BY version_no DESCENDING
+    INTO TABLE @t_data_main.
+
+  t_data = t_data_main.
+
+  IF o_events IS BOUND AND o_events->v_hide_copies = abap_true.
+    DELETE t_data WHERE type = c_copy.
+  ENDIF.
+ENDFORM.
+
+*--------------------------------------------------------------------*
+* FORM zf_load_initial_version
+*--------------------------------------------------------------------*
+FORM zf_load_initial_version.
+
+  DATA: t_smart_vers  TYPE TABLE OF ztbab_smart_vers,
+        wa_smart_vers TYPE ztbab_smart_vers,
+        v_error_msg   TYPE zdead_req_desc.
+
+  SELECT *
+    FROM stxfadm AS a
+    INTO TABLE @DATA(t_smartforms)
+    WHERE ( formname LIKE 'Y%'
+         OR formname LIKE 'X%' )
+      AND devclass <> '$TMP'
+      AND NOT EXISTS ( SELECT *
+                         FROM ztbab_smart_vers AS b
+                         WHERE b~obj_name = a~formname ).
+  IF t_smartforms IS NOT INITIAL.
+    LOOP AT t_smartforms ASSIGNING FIELD-SYMBOL(<fs_smartform>).
+
+      CALL FUNCTION 'FB_CONVERT_FORM_TO_XML'
+        EXPORTING
+          i_formname       = <fs_smartform>-formname
+        IMPORTING
+          e_xml            = wa_smart_vers-version_content
+        EXCEPTIONS
+          no_name          = 1
+          no_form          = 2
+          no_active_source = 3
+          conversion_error = 4
+          illegal_formtype = 5
+          generation_error = 6
+          OTHERS           = 7.
+      IF sy-subrc IS NOT INITIAL OR wa_smart_vers-version_content IS INITIAL.
+        CLEAR wa_smart_vers-version_content. "Garante que não há lixo binário
+        wa_smart_vers-type = c_erro.
+
+        CASE sy-subrc.
+          WHEN 2.      MESSAGE e061(zlab01) INTO v_error_msg.
+          WHEN 3.      MESSAGE e062(zlab01) INTO v_error_msg.
+          WHEN 4.      MESSAGE e063(zlab01) INTO v_error_msg.
+          WHEN 6.      MESSAGE e064(zlab01) INTO v_error_msg.
+          WHEN OTHERS. MESSAGE e065(zlab01) INTO v_error_msg.
+        ENDCASE.
+
+        wa_smart_vers-req_desc = v_error_msg.
+        CLEAR v_error_msg.
+      ELSE.
+        wa_smart_vers-type = c_main.
+        wa_smart_vers-req_desc = 'ORIGINAL VERSION'.
+      ENDIF.
+
+      IF <fs_smartform>-lastuser IS NOT INITIAL.
+        wa_smart_vers-created_by = <fs_smartform>-lastuser.
+      ELSEIF <fs_smartform>-firstuser IS NOT INITIAL.
+        wa_smart_vers-created_by = <fs_smartform>-firstuser.
+      ELSE.
+        wa_smart_vers-created_by = sy-uname. "Fallback: BATCH
+      ENDIF.
+
+      wa_smart_vers-mandt = sy-mandt.
+      wa_smart_vers-request = ''.
+      wa_smart_vers-obj_name = <fs_smartform>-formname.
+      wa_smart_vers-created_dt = sy-datlo.
+      wa_smart_vers-created_hr = sy-uzeit.
+
+      INSERT wa_smart_vers INTO t_smart_vers.
+      CLEAR wa_smart_vers.
+    ENDLOOP.
+
+    INSERT ztbab_smart_vers FROM TABLE t_smart_vers.
+    IF sy-subrc IS INITIAL.
+      COMMIT WORK AND WAIT.
+    ELSE.
+      ROLLBACK WORK.
+    ENDIF.
+
+  ENDIF.
+
+ENDFORM. "zf_load_initial_version
+
+*----------------------------------------------------------------------*
+* FORM zf_restore_version
+*----------------------------------------------------------------------*
+FORM zf_restore_version USING p_wa_version TYPE ztbab_smart_vers.
+
+  DATA: ls_request    TYPE trwbo_request_header,
+        lt_e071       TYPE tr_objects,
+        lv_masterlang TYPE tadir-masterlang,
+        lv_formname   TYPE tdsfname.
+
+  IF p_wa_version-version_content IS INITIAL.
+    MESSAGE s066(zlab01) DISPLAY LIKE 'E'.
+    RETURN.
+  ENDIF.
+
+  APPEND VALUE #( pgmid    = 'R3TR'
+                  object   = 'SSFO'
+                  obj_name = p_wa_version-obj_name ) TO lt_e071.
+
+  " 1. Solicita a Request e vincula o Smartform a ela
+  CALL FUNCTION 'TR_REQUEST_CHOICE'
+    EXPORTING
+      iv_suppress_dialog   = abap_false
+      iv_request_types     = 'K'
+      iv_cli_dep           = abap_false
+      iv_request           = space
+      it_e071              = lt_e071
+    IMPORTING
+      es_request           = ls_request
+    EXCEPTIONS
+      invalid_request      = 1
+      invalid_request_type = 2
+      user_not_owner       = 3
+      no_objects_appended  = 4
+      enqueue_error        = 5
+      cancelled_by_user    = 6
+      recursive_call       = 7
+      OTHERS               = 8.
+
+  IF sy-subrc <> 0.
+    IF sy-subrc <> 6.
+      MESSAGE ID sy-msgid TYPE 'S' NUMBER sy-msgno
+        WITH sy-msgv1 sy-msgv2 sy-msgv3 sy-msgv4 DISPLAY LIKE 'E'.
+    ENDIF.
+    RETURN.
+  ENDIF.
+
+  " 2. Busca o idioma original do Smartform
+  SELECT SINGLE masterlang
+    FROM tadir
+    INTO @lv_masterlang
+    WHERE pgmid    = 'R3TR'
+      AND object   = 'SSFO'
+      AND obj_name = @p_wa_version-obj_name.
+
+  IF sy-subrc <> 0 OR lv_masterlang IS INITIAL.
+    lv_masterlang = sy-langu.
+  ENDIF.
+
+  lv_formname = p_wa_version-obj_name.
+
+  " 3. Sobrescreve o Smartform a partir do XML (par standard da FB_CONVERT_FORM_TO_XML)
+  CALL FUNCTION 'FB_UPLOAD_FORM_FROM_XML'
+    EXPORTING
+      i_formname         = lv_formname
+      i_language         = lv_masterlang
+      i_xml              = p_wa_version-version_content
+      i_overwrite        = abap_true
+    EXCEPTIONS
+      no_name            = 1
+      no_form            = 2
+      form_exists        = 3
+      conversion_error   = 4
+      illegal_formtype   = 5
+      user_cancelled     = 6
+      permission_failure = 7
+      enqueue_failure    = 8
+      OTHERS             = 9.
+
+  IF sy-subrc <> 0.
+    MESSAGE ID sy-msgid TYPE 'S' NUMBER sy-msgno
+      WITH sy-msgv1 sy-msgv2 sy-msgv3 sy-msgv4 DISPLAY LIKE 'E'.
+    RETURN.
+  ENDIF.
+
+  " 4. Gera/ativa o Smartform restaurado
+  CALL FUNCTION 'SSF_GENERATE_SMART_FORM'
+    EXPORTING
+      i_formname = lv_formname
+    EXCEPTIONS
+      OTHERS     = 1.
+
+  MESSAGE s058(zlab01).
+
+ENDFORM.
+
+*----------------------------------------------------------------------*
+* FORM zf_search_help
+*----------------------------------------------------------------------*
+FORM zf_search_help CHANGING p_obj TYPE tdsfname.
+
+  TYPES: BEGIN OF y_value_tab,
+           formname  TYPE stxfadm-formname,
+           devclass  TYPE stxfadm-devclass,
+           firstdate TYPE stxfadm-firstdate,
+           lastuser  TYPE stxfadm-lastuser,
+           lastdate  TYPE stxfadm-lastdate,
+           caption   TYPE stxfadmt-caption,
+         END OF y_value_tab.
+
+  DATA: t_return    TYPE TABLE OF ddshretval,
+        t_value_tab TYPE TABLE OF y_value_tab,
+        lv_search   TYPE char30.
+
+  lv_search = p_obj.
+  IF lv_search IS NOT INITIAL.
+    REPLACE ALL OCCURRENCES OF '*' IN lv_search WITH '%'.
+  ELSE.
+    lv_search = 'Z%'.
+  ENDIF.
+
+  SELECT a~formname, a~devclass, a~firstdate,
+         a~lastuser, a~lastdate, b~caption
+    FROM stxfadm AS a
+    LEFT OUTER JOIN stxfadmt AS b
+      ON a~formname = b~formname
+     AND b~langu    = @sy-langu
+    INTO TABLE @t_value_tab
+    WHERE a~formtype NE 'T'
+      AND a~formname LIKE @lv_search.
+
+  IF t_value_tab IS NOT INITIAL.
+    CALL FUNCTION 'F4IF_INT_TABLE_VALUE_REQUEST'
+      EXPORTING
+        retfield     = 'FORMNAME'
+        value_org    = 'S'
+        window_title = 'Valores de seleção'
+      TABLES
+        value_tab    = t_value_tab
+        return_tab   = t_return
+      EXCEPTIONS
+        OTHERS       = 1.
+
+    READ TABLE t_return INTO DATA(wa_return) INDEX 1.
+    IF sy-subrc = 0.
+      p_obj = wa_return-fieldval.
+    ENDIF.
+  ELSE.
+    MESSAGE w067(zlab01).
+  ENDIF.
+
+ENDFORM.

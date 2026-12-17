@@ -1,0 +1,94 @@
+FUNCTION zfab_smartform_version_save.
+*"----------------------------------------------------------------------
+*"*"Interface local:
+*"  IMPORTING
+*"     VALUE(I_REQUEST) TYPE  TRKORR
+*"     VALUE(I_TYPE) TYPE  TRFUNCTION
+*"     VALUE(I_TEXT) TYPE  AS4TEXT
+*"     VALUE(I_USER) TYPE  TR_AS4USER
+*"     VALUE(I_OBJECTS) TYPE  TR_OBJECTS
+*"----------------------------------------------------------------------
+
+  DATA: wa_smart_vers TYPE ztbab_smart_vers,
+        v_formname    TYPE string,
+        v_error_msg   TYPE zdead_req_desc.
+
+  "Evitar execução na liberação da task
+  CHECK i_type = 'K' OR i_type = 'T'.
+
+  LOOP AT i_objects ASSIGNING FIELD-SYMBOL(<fs_objects>) WHERE object = 'SSFO' AND objfunc <> 'D'.
+    "Sequencial da versão
+    SELECT MAX( version_no )
+      FROM ztbab_smart_vers
+      INTO @wa_smart_vers-version_no
+      WHERE obj_name = @<fs_objects>-obj_name.
+
+    ADD 1 TO wa_smart_vers-version_no.
+
+    v_formname = <fs_objects>-obj_name.
+    "XML contendo o smartform todo
+    CALL FUNCTION 'FB_CONVERT_FORM_TO_XML'
+      EXPORTING
+        i_formname       = v_formname
+      IMPORTING
+        e_xml            = wa_smart_vers-version_content
+      EXCEPTIONS
+        no_name          = 1
+        no_form          = 2
+        no_active_source = 3
+        conversion_error = 4
+        illegal_formtype = 5
+        generation_error = 6
+        OTHERS           = 7.
+    IF sy-subrc IS NOT INITIAL OR wa_smart_vers-version_content IS INITIAL.
+      CLEAR wa_smart_vers-version_content. " Garante que não há lixo binário
+      wa_smart_vers-type = c_erro.         " Ícone de erro no ALV
+
+      CASE sy-subrc.
+        WHEN 2.      v_error_msg = 'Erro: Formulário não encontrado'.
+        WHEN 3.      v_error_msg = 'Erro: Formulário sem versão ativa'.
+        WHEN 4.      v_error_msg = 'Erro: Falha na conversão para XML'.
+        WHEN 6.      v_error_msg = 'Erro: Falha na geração do formulário'.
+        WHEN OTHERS. v_error_msg = 'Erro ao gerar versão do objeto'.
+      ENDCASE.
+
+      wa_smart_vers-req_desc = v_error_msg.
+    ELSE.
+      " Sucesso: define ícone conforme o tipo da request e mantém descrição original
+      CASE i_type.
+        WHEN 'K'. wa_smart_vers-type = c_main.
+        WHEN 'T'. wa_smart_vers-type = c_copy.
+      ENDCASE.
+      wa_smart_vers-req_desc = i_text.
+    ENDIF.
+
+    " Busca quem realmente fez a última alteração no Smartform
+    SELECT SINGLE lastuser, firstuser
+      FROM stxfadm
+      INTO @DATA(wa_stxfadm)
+      WHERE formname = @<fs_objects>-obj_name.
+
+    IF wa_stxfadm-lastuser IS NOT INITIAL.
+      wa_smart_vers-created_by = wa_stxfadm-lastuser.
+    ELSEIF wa_stxfadm-firstuser IS NOT INITIAL.
+      wa_smart_vers-created_by = wa_stxfadm-firstuser.
+    ELSE.
+      wa_smart_vers-created_by = i_user. " Fallback: quem liberou a request
+    ENDIF.
+
+    wa_smart_vers-mandt      = sy-mandt.
+    wa_smart_vers-request    = i_request.
+    wa_smart_vers-obj_name   = <fs_objects>-obj_name.
+    wa_smart_vers-created_dt = sy-datlo.
+    wa_smart_vers-created_hr = sy-uzeit.
+
+    INSERT ztbab_smart_vers FROM @wa_smart_vers.
+    IF sy-subrc = 0.
+      COMMIT WORK AND WAIT.
+    ELSE.
+      ROLLBACK WORK.
+    ENDIF.
+
+  ENDLOOP.
+
+ENDFUNCTION.

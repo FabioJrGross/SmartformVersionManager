@@ -1,0 +1,25 @@
+  METHOD if_ex_cts_request_check~check_before_release.
+
+    " Garante execução apenas na liberação da Request principal (Workbench ou Cópia)
+    CHECK type = 'K' OR type = 'T'.
+
+    "Verifica se existe algum Smartform válido (não deletado) na request
+    LOOP AT objects TRANSPORTING NO FIELDS
+         WHERE object  = 'SSFO'
+           AND objfunc <> 'D'.
+      EXIT.
+    ENDLOOP.
+
+    CHECK sy-subrc = 0.
+
+    "Inicia o processo de versionamento em uma task assíncrona
+    CALL FUNCTION 'ZFAB_SMARTFORM_VERSION_SAVE'
+      STARTING NEW TASK 'ZSF_VERS' DESTINATION 'NONE'
+      EXPORTING
+        i_request = request
+        i_type    = type
+        i_text    = text
+        i_user    = owner
+        i_objects = objects.
+
+  ENDMETHOD.

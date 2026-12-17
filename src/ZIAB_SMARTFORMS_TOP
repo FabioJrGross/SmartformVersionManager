@@ -1,0 +1,27 @@
+TABLES: sscrfields.
+
+CONSTANTS: c_main     TYPE icon-id VALUE '@CX@',
+           c_copy     TYPE icon-id VALUE '@CS@',
+           c_manual   TYPE icon-id VALUE '@CZ@',
+           c_erro     TYPE icon-id VALUE '@CY@',
+           c_carga(5) TYPE c VALUE 'CARGA'. " Parametro para criar a versão inicial de todos os smartforms do ambiente
+
+DATA: o_docking       TYPE REF TO cl_gui_docking_container,
+      o_alv_grid      TYPE REF TO cl_gui_alv_grid,
+      t_data          TYPE TABLE OF ztbab_smart_vers,
+      t_data_main     TYPE TABLE OF ztbab_smart_vers,
+      t_selected_rows TYPE lvc_t_row,
+      wa_layout       TYPE lvc_s_layo,
+      v_obj_old       TYPE tdsfname.
+
+CLASS zcl_events DEFINITION.
+  PUBLIC SECTION.
+    DATA: v_obj         TYPE ztbab_smart_vers-obj_name,
+          v_hide_copies TYPE abap_bool VALUE abap_false.
+
+    METHODS:
+      handle_toolbar      FOR EVENT toolbar      OF cl_gui_alv_grid IMPORTING e_object e_interactive,
+      handle_user_command FOR EVENT user_command OF cl_gui_alv_grid IMPORTING e_ucomm.
+ENDCLASS.
+
+DATA: o_events TYPE REF TO zcl_events.
