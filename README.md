@@ -48,6 +48,68 @@ A custom (Z) ABAP solution for historical version control of **SAP Smart Forms (
 
 ---
 
+## ⚙️ Compatibility
+
+### Requirements
+
+Before starting the installation, ensure that the following requirements are met:
+
+* **SAP NetWeaver AS ABAP 7.50** or higher.
+* **SAP Smart Forms** enabled.
+* Operational **CTS** transport management system.
+* ABAP development and object maintenance authorizations.
+* Authorization to create and release Workbench Requests.
+* Access to transactions `SE11`, `SE37`, `SE38`, `SE19`, `SE09`, and `SE10`.
+
+> **Important:** This solution relies on internal Smart Form Builder components, including the `CL_SSF_FB_SMART_FORM` class. Although these components are available in classic ABAP development environments, they are not public APIs with guaranteed compatibility across SAP releases.
+
+### Supported Environments
+
+* The solution targets classic ABAP development environments running **SAP NetWeaver AS ABAP 7.50 or higher**.
+* It is designed for SAP systems using the traditional CTS transport management infrastructure and SAP Smart Forms.
+* The source code uses modern ABAP syntax and language features introduced in ABAP 7.50 and subsequent releases. Consequently, older ABAP releases are not supported.
+
+### Technical Dependencies
+
+The following SAP components and standard objects are required:
+
+| Component / Object | Purpose |
+| :--- | :--- |
+| **SAP Smart Forms** | Form definition and management. |
+| `FB_CONVERT_FORM_TO_XML` | Exports the complete Smart Form definition into XML format. |
+| `CL_SSF_FB_SMART_FORM` | Internal Smart Form Builder class used for XML import and form restoration. |
+| `CTS_REQUEST_CHECK` | BAdI used to intercept transport release operations. |
+| `STXFADM` | Provides Smart Form metadata, including the actual last modifier. |
+| `TADIR` | Provides repository object information and original language. |
+| `TR_REQUEST_CHOICE` | Standard transport request selection functionality. |
+| `ZTBAB_SMART_VERS` | Custom transparent table used as the version repository. |
+
+### Limitations and Considerations
+
+* **ABAP Release:** Minimum requirement is SAP NetWeaver AS ABAP 7.50. Systems running older releases are not supported.
+* **Smart Form Builder:** Restoration depends on internal SAP implementation details. Changes to these components in future SAP releases may require adjustments to the solution.
+* **Transport Management:** Automatic versioning depends on the classic CTS transport release process and the `CTS_REQUEST_CHECK` BAdI.
+* **Asynchronous Processing:** Automatic version persistence runs in a separate asynchronous RFC task. Consequently, the version snapshot is not guaranteed to be available immediately after transport release.
+* **Object Language:** Restoration respects the original language maintained in the repository object directory.
+* **Authorization:** Users must have the appropriate authorizations to access Smart Forms, maintain transport requests, and execute the required development operations.
+
+### Not Supported
+
+The solution is **not** designed for:
+
+* SAP ABAP releases earlier than `7.50`.
+* ABAP Cloud / SAP BTP ABAP Environment.
+* SAP S/4HANA Cloud Public Edition.
+* Environments without the classic CTS transport infrastructure.
+
+### Compatibility Disclaimer
+
+This project was developed and validated in a classic SAP ECC environment running **ABAP 7.50**.
+
+Although the solution targets ABAP 7.50 and higher, compatibility with other SAP releases and system configurations has not necessarily been verified. In particular, the use of internal Smart Form Builder classes means that additional adjustments may be required when deploying the solution to different SAP releases.
+
+---
+
 ## 📂 Repository Structure
 
 ```text
