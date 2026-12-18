@@ -1,4 +1,5 @@
 [![en](https://img.shields.io/badge/lang-en-red.svg)](README.md) [![pt-br](https://img.shields.io/badge/lang-pt--br-green.svg)](Readme-PT.md)
+
 # SAP Smartforms Version Manager
 
 A custom (Z) ABAP solution for historical version control of **SAP Smart Forms (`SSFO`)** directly within the development environment. It enables automatic (upon transport release) and manual (on-demand) storage of complete form definitions in XML format, as well as safe restoration (rollback) of any previous version.
@@ -110,16 +111,114 @@ Although the solution targets ABAP 7.50 and higher, compatibility with other SAP
 
 ---
 
-## 📂 Repository Structure
+## 🚀 Installation
+
+<details>
+<summary><b>Click to expand detailed step-by-step installation instructions</b></summary>
+
+<br>
+
+### 1. Create Dictionary Objects
+
+Use transaction `SE11` to create the required data elements and transparent table.
+
+#### 1.1 Data Elements
+
+Create the following data elements with their respective types and lengths:
+
+| Data Element | Reference Type | Length |
+| :--- | :--- | :---: |
+| `ZDEAB_SMARTFORM` | `CHAR` | 30 |
+| `ZDEAB_VERSION_NO` | `INT4` | 10 |
+| `ZDEAB_VERSION_TYPE` | `CHAR` | 4 |
+| `ZDEAB_TRANSPORT_REQUEST` | `CHAR` | 20 |
+| `ZDEAD_REQ_DESC` | `CHAR` | 60 |
+| `ZDEAB_CREATED_USER` | `CHAR` | 12 |
+| `ZDEAB_CREATED_DT` | `DATS` | 8 |
+| `ZDEAB_CREATED_HR` | `TIMS` | 6 |
+| `ZDEAB_VERSION_CONTENT` | `RAWSTRING` | Variable |
+
+> All data elements should have proper descriptions and documentation.
+
+#### 1.2 Table `ZTBAB_SMART_VERS`
+
+Create the transparent table `ZTBAB_SMART_VERS` with the following structure:
+
+| Field | Data Element | Key |
+| :--- | :--- | :---: |
+| `MANDT` | `MANDT` | ✅ |
+| `OBJ_NAME` | `ZDEAB_SMARTFORM` | ✅ |
+| `VERSION_NO` | `ZDEAB_VERSION_NO` | ✅ |
+| `TYPE` | `ZDEAB_VERSION_TYPE` | |
+| `REQUEST` | `ZDEAB_TRANSPORT_REQUEST` | |
+| `REQ_DESC` | `ZDEAD_REQ_DESC` | |
+| `CREATED_BY` | `ZDEAB_CREATED_USER` | |
+| `CREATED_DT` | `ZDEAB_CREATED_DT` | |
+| `CREATED_HR` | `ZDEAB_CREATED_HR` | |
+| `VERSION_CONTENT` | `ZDEAB_VERSION_CONTENT` | |
+
+The `VERSION_CONTENT` field stores the full Smart Form XML definition in binary format (`RAWSTRING`). Activate the table after completing the setup.
+
+---
+
+### 2. Create Message Class
+
+1. In `SE91`, create message class `ZLAB01`.
+2. Maintain messages `055` through `067` according to the texts provided in `docs/translations.md`.
+
+These messages are used to display information, validations, and errors during execution.
+
+---
+
+### 3. Create Function Modules
+
+Create the following function modules in `SE37`:
+
+| Function Module | Responsibility |
+| :--- | :--- |
+| `ZFAB_SMARTFORM_VERSION_SAVE` | Automatically captures and stores a new Smart Form version. |
+| `ZFAB_SMARTFORM_COMPARE_XML` | Compares the current XML against a previously stored version. |
+
+> **Attention:** Configure `ZFAB_SMARTFORM_VERSION_SAVE` as a **Remote-Enabled Module (RFC)**, as it runs via an asynchronous RFC using `DESTINATION 'NONE'`. The comparison function module does not require this setting.
+
+---
+
+### 4. Create Main Program and Includes
+
+In `SE38`, create the main report program:
+
+* **`ZPAB_SMARTFORMS`**
+
+Create the following includes:
+
+| Include | Responsibility |
+| :--- | :--- |
+| `ZIAB_SMARTFORMS_TOP` | Global declarations, constants, and local class `ZCL_EVENTS` definition. |
+| `ZIAB_SMARTFORMS_CLAS` | ALV event implementations. |
+| `ZIAB_SMARTFORMS_FORM` | Helper subroutines for querying, restoring, search help, and initial load. |
+
+Copy the corresponding source code from the `src/` directory of this repository, assign the includes to the main program, and activate all objects.
+
+---
+
+### 5. Implement BAdI `CTS_REQUEST_CHECK`
+
+The solution uses BAdI `CTS_REQUEST_CHECK` to detect the release of Workbench Requests (`K`) and Transports of Copies (`T`).
+
+Create an implementation via `SE19` and add the automatic capture logic inside method `CHECK_BEFORE_RELEASE`. The implementation must:
+
+* Identify Smart Form (`SSFO`) objects included in the request.
+* Ignore objects marked for deletion (`OBJFUNC = 'D'`).
+* Trigger `ZFAB_SMARTFORM_VERSION_SAVE` via an asynchronous RFC.
+* Use `STARTING NEW TASK ... DESTINATION 'NONE'` so persistence runs independently from the release process.
+
+> Implementing this BAdI is mandatory for automatic versioning to work.
+
+---
+
+### 6. Initial Load (Baseline)
+
+After completing the installation, run program `ZPAB_SMARTFORMS` in the background with:
 
 ```text
-├── src/
-│   ├── ZPAB_SMARTFORMS.abap             # Main report
-│   ├── ZIAB_SMARTFORMS_TOP.abap         # Global declarations & local class
-│   ├── ZIAB_SMARTFORMS_CLAS.abap        # ALV event implementations
-│   ├── ZIAB_SMARTFORMS_FORM.abap        # Subroutines (Forms)
-│   ├── ZFAB_SMARTFORM_VERSION_SAVE.abap # Automatic save RFC
-│   └── ZFAB_SMARTFORM_COMPARE_XML.abap  # XML comparison function module
-├── docs/
-│   └── translations.md                  # Text Symbols & messages (PT/EN/ES/ZH)
-└── README.md
+P_OBJ = 'CARGA'
